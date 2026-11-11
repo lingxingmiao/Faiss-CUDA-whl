@@ -1,45 +1,20 @@
 --- a/faiss/gpu/utils/MergeNetworkWarp.cuh
 +++ b/faiss/gpu/utils/MergeNetworkWarp.cuh
-@@ -105,18 +105,19 @@
-         V otherV = shfl_xor(v, 2 * L - 1);
+@@ -12,6 +12,17 @@
+ #include <faiss/gpu/utils/MergeNetworkUtils.cuh>
+ #include <faiss/gpu/utils/PtxUtils.cuh>
+ #include <faiss/gpu/utils/WarpShuffles.cuh>
++// rpcndr.h (Windows SDK) does `#define small char`, and CUDA 12.9's headers
++// pull it in.  The merge helpers below declare `bool small = ...`, which then
++// expands to `bool char = ...` ("invalid combination of type specifiers").
++// Undefining the macro is version independent: on toolkits that never define
++// it (12.6) this is a no-op, on 12.9 it is the fix.  Renaming the local
++// variables instead has to touch every use site, whose text changed between
++// faiss 1.15 and 1.16 -- which is why that version of this patch kept going
++// stale and silently shipped a broken CUDA 12.9 line.
++#ifdef small
++#undef small
++#endif
  
-         // Whether we are the lesser thread in the exchange
--        bool small = !(laneId & L);
-+        // NOTE: named isSmall because rpcndr.h (Windows SDK) does #define small char
-+        bool isSmall = !(laneId & L);
- 
-         if (Dir) {
-             // See the comment above how performing both of these
-             // comparisons in the warp seems to win out over the
-             // alternatives in practice
--            bool s = small ? Comp::gt(k, otherK) : Comp::lt(k, otherK);
-+            bool s = isSmall ? Comp::gt(k, otherK) : Comp::lt(k, otherK);
-             assign(s, k, otherK);
-             assign(s, v, otherV);
- 
-         } else {
--            bool s = small ? Comp::lt(k, otherK) : Comp::gt(k, otherK);
-+            bool s = isSmall ? Comp::lt(k, otherK) : Comp::gt(k, otherK);
-             assign(s, k, otherK);
-             assign(s, v, otherV);
-         }
-@@ -128,15 +129,16 @@
-         V otherV = shfl_xor(v, stride);
- 
-         // Whether we are the lesser thread in the exchange
--        bool small = !(laneId & stride);
-+        // NOTE: named isSmall because rpcndr.h (Windows SDK) does #define small char
-+        bool isSmall = !(laneId & stride);
- 
-         if (Dir) {
--            bool s = small ? Comp::gt(k, otherK) : Comp::lt(k, otherK);
-+            bool s = isSmall ? Comp::gt(k, otherK) : Comp::lt(k, otherK);
-             assign(s, k, otherK);
-             assign(s, v, otherV);
- 
-         } else {
--            bool s = small ? Comp::lt(k, otherK) : Comp::gt(k, otherK);
-+            bool s = isSmall ? Comp::lt(k, otherK) : Comp::gt(k, otherK);
-             assign(s, k, otherK);
-             assign(s, v, otherV);
-         }
+ namespace faiss {
+ namespace gpu {

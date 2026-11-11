@@ -35,9 +35,9 @@ on:
         type: boolean
         default: false
       strict_patches:
-        description: "补丁不适用时直接失败"
+        description: "补丁不适用时直接失败（默认开：缺补丁的产物是坏的，早点红比编完才发现好）"
         type: boolean
-        default: false
+        default: true
   push:
     branches: [main]
     paths:
@@ -235,8 +235,13 @@ jobs:
           git clone --depth 1 --branch "${{ needs.plan.outputs.version }}" `
             https://github.com/${{ env.UPSTREAM_REPO }}.git src
           git -C src log --oneline -1
+          # schedule / push 事件里 inputs 是空的, 直接塞进参数会让 argparse 报"缺值";
+          # 在这里补默认值, 手动跑时仍可显式传 false。
+          $strict = "${{ inputs.strict_patches }}"
+          if (-not $strict) { $strict = "true" }
+          Write-Host "strict patches: $strict"
           python scripts/apply_patches.py `
-            --src src --patches .github/patches --strict ${{ inputs.strict_patches || 'false' }}
+            --src src --patches .github/patches --strict $strict
 
       - name: 计算 CUDA 架构列表
         id: archs
@@ -428,9 +433,11 @@ jobs:
             Set-Content -Path (Join-Path $dllDir "README.txt") -Value $note -Encoding utf8
             # 全部产物都放进 out/: upload-artifact 会按"公共父目录"保留结构, 若 zip 落在仓库根,
             # artifact 里就会变成 out/xxx.whl + xxx.zip 两级, release 的 dist/* 只匹配得到 zip。
-            Compress-Archive -Path "$dllDir/*" `
-              # dll 与 Python 版本无关: 名字不带 py 标签, 免得用户以为要挑对应 Python 的那份
-            -DestinationPath "out/faiss-$ver-cuda$($env:CUDA_TAG)-win64-dll.zip"
+            # 注意: 反引号续行后面不能再跟注释行 —— PowerShell 会在注释处把语句截断,
+            # 于是 -DestinationPath 成了独立 token, 报 "missing mandatory parameters"。
+            # dll 与 Python 版本无关: 名字不带 py 标签, 免得用户以为要挑对应 Python 的那份
+            $zip = "out/faiss-$ver-cuda$($env:CUDA_TAG)-win64-dll.zip"
+            Compress-Archive -Path "$dllDir/*" -DestinationPath $zip
           }
 
           $info = @(
@@ -537,9 +544,9 @@ jobs:
             * `faiss_gpu_<cuXXX>-<ver>+cuXXX-*.whl`：精简版，CUDA 运行时由系统 CUDA（PATH）
               或 pip 的 `nvidia-*-cu12` 提供（`faiss/__init__.py` 会自动注册 DLL 目录）。
             * `faiss_gpu_<cuXXX>-<ver>+cuXXX.full-*.whl`：勾选 `bundle_cuda` 时产出的全打包版。
-            * `faiss-<ver>-cuda<cuXXX>-cp3XX-win64-dll.zip`：conda / 已有 faiss 环境的落地包，
-              直接替换 `%CONDA_PREFIX%\Library\bin\faiss.dll`（附 openblas.dll 与说明；
-              DLL 与 Python 版本无关，文件名带 py 标签只为区分矩阵产物）。
+            * `faiss-<ver>-cuda<cuXXX>-win64-dll.zip`：conda / 已有 faiss 环境的落地包，
+              直接替换 `%CONDA_PREFIX%\Library\bin\faiss.dll`（附 openblas.dll 与说明）。
+              `faiss.dll` 是 C++ DLL，与 Python 版本无关，所以每条 CUDA 线只出一份、名字不带 py 标签。
 
             **CUDA 13 不参与构建**：CUDA 13 已移除 sm_50~sm_75（Maxwell/Pascal/Volta）。
             构建矩阵、补丁与验证方式见仓库 README 与对应的 `BUILD-INFO-*.txt`。

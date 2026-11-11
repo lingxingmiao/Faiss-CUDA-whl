@@ -78,6 +78,7 @@ def main():
 
     tmpdir = tempfile.mkdtemp(prefix="faiss-patches-")
     failed = []
+    results = []
     try:
         for name in files:
             path = os.path.abspath(os.path.join(args.patches, name))
@@ -86,12 +87,26 @@ def main():
             print("%-52s %s%s" % (name, status.upper(),
                                   "  [patch was CRLF, applied as LF]"
                                   if normalized else ""))
+            results.append((name, status, normalized))
             if status == "failed":
                 failed.append((name, err))
                 for line in err.splitlines():
                     print("    %s" % line)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
+
+    # 补丁状态写进 job summary：构建红掉时不用翻几万行日志找"哪个补丁没打上"
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        lines = ["### 补丁应用结果", ""]
+        lines += ["| 补丁 | 状态 |", "| --- | --- |"]
+        for name, status, normalized in results:
+            lines.append("| %s | %s%s |" % (
+                name, status.upper(), " (CRLF→LF)" if normalized else ""))
+        if failed:
+            lines += ["", "**%d 个补丁未应用**, 见下方日志。" % len(failed)]
+        with open(summary, "a", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
 
     if failed:
         print("")
