@@ -8,7 +8,7 @@
  #include <cmath>
  #include <cstring>
  #include <limits>
-@@ -32,6 +33,11 @@ namespace faiss {
+@@ -32,6 +33,32 @@ namespace faiss {
  namespace gpu {
  namespace optimal_kmeans {
  
@@ -17,10 +17,31 @@
 +inline int popcount32(unsigned x) { return std::popcount(x); }
 +inline int popcount64(unsigned long long x) { return std::popcount(x); }
 +
++// atomicAdd(double*, double) needs sm_60+.  The CI arch list includes sm_50
++// (Maxwell), where that overload does not exist.  Provide a CAS fallback so
++// the same source builds for every arch in the matrix.  On sm_60+ the native
++// atomicAdd is selected for the other (int/ull) call sites.
++#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 600
++__device__ __forceinline__ double faissAtomicAddDouble(
++        double* address, double val) {
++    unsigned long long int* ptr =
++            reinterpret_cast<unsigned long long int*>(address);
++    unsigned long long int old = *ptr, assumed;
++    do {
++        assumed = old;
++        old = atomicCAS(ptr, assumed,
++                __double_as_longlong(val + __longlong_as_double(assumed)));
++    } while (assumed != old);
++    return __longlong_as_double(old);
++}
++#else
++#define faissAtomicAddDouble atomicAdd
++#endif
++
  namespace cg = cooperative_groups;
  
  /*********************************************************
-@@ -774,7 +780,7 @@ struct Buffer {
+@@ -774,7 +800,7 @@ struct Buffer {
  void ternary_orders(int bits, std::vector<unsigned>& out, int shift) {
      for (int k = bits; k >= 0; --k) {
          for (unsigned m = 0; m < (1u << bits); ++m) {
@@ -29,7 +50,7 @@
                  out.push_back(m << shift);
              }
          }
-@@ -1026,7 +1032,7 @@ void GpuOptimalKMeansCombiner::combine_block(
+@@ -1026,7 +1052,7 @@ void GpuOptimalKMeansCombiner::combine_block(
      int mode = params.mode;
  
      const unsigned size = 1u << L;
@@ -38,7 +59,7 @@
      const u64 rank_mask = (1ull << k) - 1;
      const unsigned lowmask = gm ? unsigned((1ull << G) - 1) : 0xffffffffu;
      const bool can_prune = L >= pruned::M;
-@@ -1195,7 +1201,7 @@ void GpuOptimalKMeansCombiner::combine_block(
+@@ -1195,7 +1221,7 @@ void GpuOptimalKMeansCombiner::combine_block(
      const int hs = G - L; // group = l_hi >> hs (n > G)
      const u64 gmask = gm ? (s_hi >> hs) : 0;
      const u64 low_mask = gm ? (s_hi & ((1ull << hs) - 1)) : s_hi;
@@ -47,7 +68,7 @@
      const u64 rank_low_mask = (1ull << k_low) - 1;
      std::vector<u64> groups;
      for (u64 gsub = 0;;) {
-@@ -1364,7 +1370,7 @@ void GpuOptimalKMeansCombiner::combine_block(
+@@ -1364,7 +1390,7 @@ void GpuOptimalKMeansCombiner::combine_block(
              }
              da.fmask = fmask;
              da.fenum_mask = fenum;
@@ -56,7 +77,7 @@
              da.free_ctx = unsigned((s_hi & ~fmask) << L);
              da.drop_top_full = sym && f == 0;
          }
-@@ -1475,10 +1481,10 @@ void GpuOptimalKMeansCombiner::block_begin(
+@@ -1475,11 +1501,11 @@ void GpuOptimalKMeansCombiner::block_begin(
      s.L = L;
      s.s_hi = s_hi;
      s.sym = sym;
@@ -69,3 +90,14 @@
          const double pairs =
                  (sym && k > 0) ? std::ldexp(1.0, k - 1) : std::ldexp(1.0, k);
          if (pairs * std::pow(3.0, L) <
+@@ -332,6 +360,6 @@ __global__ void fit_sums(
+             c += scnt[threadIdx.x][w];
+         }
+         if (c) {
+-            atomicAdd(sums + threadIdx.x, v);
+-            atomicAdd(sums + 32 + threadIdx.x, double(c));
++            faissAtomicAddDouble(sums + threadIdx.x, v);
++            faissAtomicAddDouble(sums + 32 + threadIdx.x, double(c));
+         }
+     }
+ }
