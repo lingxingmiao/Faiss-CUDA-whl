@@ -505,10 +505,12 @@ jobs:
   # ---------------------------------------------------------------------------
   release:
     needs: [plan, build]
-    # 必须带 always(): needs 里有任意 job 失败时 GitHub 会直接跳过依赖它的 job,
-    # 光写 needs.plan.outputs.build == 'true' 挡不住 —— 之前 20 个 job 成功、
-    # 5 个 cu11.8 失败, 结果 release 整段被跳过, 一个产物都没发出去。
-    if: ${{ always() && needs.plan.outputs.build == 'true' }}
+    # always() 让本 job 在矩阵失败时也有机会执行, 但真实发布只应对成功矩阵进行:
+    # 否则会下载到部分/空产物, 在"列表"步骤失败, 还把 release 标成红。
+    # 全部构建失败时本 job 被跳过, 整个 workflow 的红已经由 build 矩阵如实表达。
+    # （历史: 20 个 job 成功、5 个 cu11.8 失败时 release 曾被 GitHub 直接跳过,
+    #  一个产物都没发出去; 那次的修法是加 always(), 这里进一步用 result 收紧。）
+    if: ${{ always() && needs.plan.outputs.build == 'true' && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

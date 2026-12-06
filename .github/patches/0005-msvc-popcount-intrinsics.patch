@@ -1,0 +1,71 @@
+--- a/faiss/gpu/impl/optimal_kmeans/GpuOptimalKMeans.cu
++++ b/faiss/gpu/impl/optimal_kmeans/GpuOptimalKMeans.cu
+@@ -23,6 +23,7 @@
+ #include <cub/device/device_radix_sort.cuh>
+ 
+ #include <algorithm>
++#include <bit>
+ #include <cmath>
+ #include <cstring>
+ #include <limits>
+@@ -32,6 +33,11 @@ namespace faiss {
+ namespace gpu {
+ namespace optimal_kmeans {
+ 
++// faiss 1.16 uses GCC's __builtin_popcount[ll] here, which MSVC (and therefore
++// nvcc's host pass on Windows) does not provide. Use C++20 std::popcount.
++inline int popcount32(unsigned x) { return std::popcount(x); }
++inline int popcount64(unsigned long long x) { return std::popcount(x); }
++
+ namespace cg = cooperative_groups;
+ 
+ /*********************************************************
+@@ -774,7 +780,7 @@ struct Buffer {
+ void ternary_orders(int bits, std::vector<unsigned>& out, int shift) {
+     for (int k = bits; k >= 0; --k) {
+         for (unsigned m = 0; m < (1u << bits); ++m) {
+-            if (__builtin_popcount(m) == k) {
++            if (popcount32(m) == k) {
+                 out.push_back(m << shift);
+             }
+         }
+@@ -1026,7 +1032,7 @@ void GpuOptimalKMeansCombiner::combine_block(
+     int mode = params.mode;
+ 
+     const unsigned size = 1u << L;
+-    const int k = __builtin_popcountll(s_hi);
++    const int k = popcount64(s_hi);
+     const u64 rank_mask = (1ull << k) - 1;
+     const unsigned lowmask = gm ? unsigned((1ull << G) - 1) : 0xffffffffu;
+     const bool can_prune = L >= pruned::M;
+@@ -1195,7 +1201,7 @@ void GpuOptimalKMeansCombiner::combine_block(
+     const int hs = G - L; // group = l_hi >> hs (n > G)
+     const u64 gmask = gm ? (s_hi >> hs) : 0;
+     const u64 low_mask = gm ? (s_hi & ((1ull << hs) - 1)) : s_hi;
+-    const int k_low = __builtin_popcountll(low_mask);
++    const int k_low = popcount64(low_mask);
+     const u64 rank_low_mask = (1ull << k_low) - 1;
+     std::vector<u64> groups;
+     for (u64 gsub = 0;;) {
+@@ -1364,7 +1370,7 @@ void GpuOptimalKMeansCombiner::combine_block(
+             }
+             da.fmask = fmask;
+             da.fenum_mask = fenum;
+-            da.fbits = __builtin_popcountll(fenum);
++            da.fbits = popcount64(fenum);
+             da.free_ctx = unsigned((s_hi & ~fmask) << L);
+             da.drop_top_full = sym && f == 0;
+         }
+@@ -1475,10 +1481,10 @@ void GpuOptimalKMeansCombiner::block_begin(
+     s.L = L;
+     s.s_hi = s_hi;
+     s.sym = sym;
+     s.mode = params.mode;
+     s.acc_cost = acc_cost;
+     s.acc_split = reinterpret_cast<unsigned long long*>(acc_split);
+     if (s.mode == 0) { // small-block rule of combine_block
+-        const int k = __builtin_popcountll(s_hi);
++        const int k = popcount64(s_hi);
+         const double pairs =
+                 (sym && k > 0) ? std::ldexp(1.0, k - 1) : std::ldexp(1.0, k);
+         if (pairs * std::pow(3.0, L) <
